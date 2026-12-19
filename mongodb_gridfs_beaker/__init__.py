@@ -112,7 +112,7 @@ class MongoDBGridFSNamespaceManager(NamespaceManager):
         self.url_username: str
         self.url_password: str
         self.url_options: dict
-        self.url_slaveok: str
+        self.url_slaveok: bool
 
         url, self.url_slaveok = _pop_slaveok(url)
         for k, v in parse_uri(url).items():
@@ -247,9 +247,6 @@ class MongoDBGridFSNamespaceManager(NamespaceManager):
         result = self._get_file_for_key(key)
         log.debug(f"[MongoDBGridFS] Has '{key}'? {result}")
         return result is not None
-
-    def has_key(self, key):
-        return key in self
 
     def set_value(self, key, value, expiretime=None):
         query = {"namespace": self.namespace, "filename": _filename(key)}
