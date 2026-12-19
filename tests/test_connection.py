@@ -3,6 +3,8 @@ from unittest import mock
 
 import pymongo
 import pytest
+from gridfs.errors import FileExists, NoFile
+from pymongo.errors import DuplicateKeyError
 
 import mongodb_gridfs_beaker
 from mongodb_gridfs_beaker import MongoDBGridFSNamespaceManager, _pop_slaveok
@@ -116,6 +118,127 @@ def test_bytes_keys_are_stored_as_text(tmp_path):
 
     query = {"namespace": "ns", "filename": "key"}
     files = client.return_value.__getitem__.return_value.__getitem__.return_value
-    files.find.assert_called_once_with(query)
-    gridfs.return_value.put.assert_called_once_with(mock.ANY, **query)
+    files.find.assert_called_once_with(
+        {"namespace": "ns", "filename": {"$in": ["key", b"key"]}},
+        {"_id": 1},
+    )
+    gridfs.return_value.put.assert_called_once_with(mock.ANY, _id=mock.ANY, **query)
     gridfs.return_value.get_last_version.assert_called_once_with(**query)
+
+
+def test_bytes_keys_read_legacy_binary_filenames(tmp_path):
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection"),
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.legacy_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.get_last_version.side_effect = NoFile("missing")
+        gridfs.return_value.find_one.return_value = mock.sentinel.legacy_file
+
+        assert b"key" in manager
+
+    gridfs.return_value.find_one.assert_called_once_with(
+        {"namespace": "ns", "filename": b"key"},
+        sort=[("uploadDate", pymongo.DESCENDING)],
+    )
+
+
+def test_text_keys_have_no_legacy_binary_representation(tmp_path):
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection"),
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.text_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.get_last_version.side_effect = NoFile("missing")
+
+        assert manager.has_key("missing") is False
+
+    gridfs.return_value.find_one.assert_not_called()
+
+
+def test_set_value_retries_after_file_exists(tmp_path):
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection") as client,
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.retry_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.put.side_effect = [FileExists("key"), None]
+
+        manager.set_value(b"key", 1)
+
+    assert gridfs.return_value.put.call_count == 2
+    chunks = client.return_value.__getitem__.return_value.__getitem__.return_value
+    # The failed put wrote its chunks before the file insert conflicted.
+    chunks.delete_many.assert_called_once()
+
+
+def test_set_value_retries_with_legacy_pymongo(tmp_path, monkeypatch):
+    monkeypatch.setattr(mongodb_gridfs_beaker, "IS_PYMONGO3", False)
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection") as client,
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.retry_legacy_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.put.side_effect = [FileExists("key"), None]
+
+        manager.set_value(b"key", 1)
+
+    chunks = client.return_value.__getitem__.return_value.__getitem__.return_value
+    chunks.remove.assert_called_once()
+
+
+def test_set_value_retries_repeated_write_conflicts(tmp_path):
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection"),
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.retry_more_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.put.side_effect = [
+            FileExists("key"),
+            DuplicateKeyError("key"),
+            None,
+        ]
+
+        manager.set_value(b"key", 1)
+
+    assert gridfs.return_value.put.call_count == 3
+
+
+def test_set_value_raises_after_repeated_write_conflicts(tmp_path):
+    with (
+        mock.patch.object(mongodb_gridfs_beaker, "Connection"),
+        mock.patch.object(mongodb_gridfs_beaker, "GridFS") as gridfs,
+    ):
+        manager = MongoDBGridFSNamespaceManager(
+            "ns",
+            url=f"mongodb://localhost/test.retry_fail_{tmp_path.name}",
+            lock_dir=str(tmp_path),
+        )
+        gridfs.return_value.put.side_effect = FileExists("key")
+
+        with pytest.raises(FileExists):
+            manager.set_value(b"key", 1)
+
+    assert (
+        gridfs.return_value.put.call_count == mongodb_gridfs_beaker.MAX_WRITE_ATTEMPTS
+    )
