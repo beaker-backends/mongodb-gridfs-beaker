@@ -10,9 +10,15 @@ import pymongo
 import pytest
 from beaker.exceptions import MissingCacheParameter
 from gridfs.errors import NoFile
+from pymongo.errors import OperationFailure
 
 import mongodb_gridfs_beaker
-from mongodb_gridfs_beaker import MongoDBGridFSNamespaceManager
+from mongodb_gridfs_beaker import (
+    _KEY_INDEX_FIELDS,
+    _KEY_INDEX_NAME,
+    _LEGACY_KEY_INDEX_NAME,
+    MongoDBGridFSNamespaceManager,
+)
 
 
 @pytest.fixture
@@ -134,15 +140,39 @@ def test_has_key(manager):
 
 
 def test_keys(manager):
-    """List stored filenames for the namespace."""
+    """List unique, normalized filenames for the namespace."""
     manager.collection.find.return_value = [
         {"filename": "one"},
         {"filename": "two"},
+        {"filename": b"one"},
         {},
     ]
 
     assert manager.keys() == ["one", "two", ""]
     manager.collection.find.assert_called_once_with({"namespace": "ns"})
+
+
+def test_index_information_failure_is_ignored(manager):
+    """Still create the expected index when listing indexes fails."""
+    collection = manager.collection
+    collection.index_information.side_effect = OperationFailure("not authorized")
+
+    manager._create_mongo_connection()
+
+    collection.create_index.assert_any_call(_KEY_INDEX_FIELDS, name=_KEY_INDEX_NAME)
+
+
+def test_drop_obsolete_index_failure_is_ignored(manager):
+    """Ignore concurrent index migration failures."""
+    collection = manager.collection
+    collection.index_information.return_value = {
+        _LEGACY_KEY_INDEX_NAME: {"key": _KEY_INDEX_FIELDS, "unique": True}
+    }
+    collection.drop_index.side_effect = OperationFailure("index not found")
+
+    manager._create_mongo_connection()
+
+    collection.drop_index.assert_called_once_with(_LEGACY_KEY_INDEX_NAME)
 
 
 def test_fallback_connection_import():

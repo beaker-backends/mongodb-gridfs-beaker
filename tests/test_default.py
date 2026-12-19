@@ -1,10 +1,19 @@
+import pickle
 import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from beaker.cache import Cache, clsmap
 from beaker.exceptions import InvalidCacheBackendError
 from beaker.middleware import CacheMiddleware, SessionMiddleware
 from webtest import TestApp
+
+from mongodb_gridfs_beaker import (
+    _KEY_INDEX_NAME,
+    _LEGACY_KEY_INDEX_NAME,
+    MongoDBGridFSNamespaceManager,
+)
 
 # Compatibility between pymongo<>3.0.0.
 try:
@@ -289,3 +298,115 @@ class TestMongoInit(unittest.TestCase):
         assert "unknown" not in cache
         cache.remove_value("test")
         assert not cache.has_key("test")
+
+
+def test_legacy_byte_keys_are_replaced_safely(tmp_path):
+    collection = f"legacy_{uuid.uuid4().hex}"
+    manager = MongoDBGridFSNamespaceManager(
+        "legacy",
+        url=f"mongodb://localhost/test.{collection}",
+        lock_dir=str(tmp_path),
+    )
+    try:
+        gridfs = manager.gridfs[1]
+        legacy_query = {"namespace": "legacy", "filename": b"key"}
+        file_id = gridfs.put(pickle.dumps("old"), **legacy_query)
+
+        # Values written by older versions are still readable and deletable.
+        assert manager[b"key"] == "old"
+        assert manager.files_ids(b"key") == [file_id]
+
+        # Replacing them uses text filenames and removes the legacy binary.
+        manager.set_value(b"key", "new")
+        assert manager[b"key"] == "new"
+        docs = list(manager.collection.find({"namespace": "legacy"}))
+        assert [doc["filename"] for doc in docs] == ["key"]
+        assert manager.keys() == ["key"]
+
+        # Deleting removes both representations when they coexist.
+        gridfs.put(pickle.dumps("legacy"), **legacy_query)
+        assert len(manager.files_ids(b"key")) == 2
+        assert manager.keys() == ["key"]
+        manager.__delitem__(b"key")
+        assert b"key" not in manager
+        assert manager.keys() == []
+        assert manager.collection.count_documents({}) == 0
+    finally:
+        _mongo[f"{collection}.files"].drop()
+        _mongo[f"{collection}.chunks"].drop()
+
+
+@pytest.mark.parametrize("unique", [True, False])
+def test_legacy_key_index_is_migrated_to_non_unique(tmp_path, unique):
+    collection = f"index_{uuid.uuid4().hex}"
+    files = _mongo[f"{collection}.files"]
+    files.create_index([("namespace", 1), ("filename", 1)], unique=unique)
+
+    try:
+        MongoDBGridFSNamespaceManager(
+            "legacy",
+            url=f"mongodb://localhost/test.{collection}",
+            lock_dir=str(tmp_path),
+        )
+
+        indexes = files.index_information()
+        assert _LEGACY_KEY_INDEX_NAME not in indexes
+        assert indexes[_KEY_INDEX_NAME]["key"] == [
+            ("namespace", 1),
+            ("filename", 1),
+        ]
+        assert indexes[_KEY_INDEX_NAME].get("unique") is not True
+    finally:
+        _mongo[f"{collection}.files"].drop()
+        _mongo[f"{collection}.chunks"].drop()
+
+
+def test_old_clients_can_create_their_index_name(tmp_path):
+    collection = f"index_compat_{uuid.uuid4().hex}"
+    files = _mongo[f"{collection}.files"]
+    manager = MongoDBGridFSNamespaceManager(
+        "legacy",
+        url=f"mongodb://localhost/test.{collection}",
+        lock_dir=str(tmp_path),
+    )
+
+    try:
+        # Simulate an old client creating its unique index with the legacy
+        # auto-generated name. It must not collide with the new index.
+        files.create_index([("namespace", 1), ("filename", 1)], unique=True)
+        assert _LEGACY_KEY_INDEX_NAME in files.index_information()
+
+        # The next connection migrates it again.
+        manager._create_mongo_connection()
+        indexes = files.index_information()
+        assert _LEGACY_KEY_INDEX_NAME not in indexes
+        assert indexes[_KEY_INDEX_NAME].get("unique") is not True
+    finally:
+        _mongo[f"{collection}.files"].drop()
+        _mongo[f"{collection}.chunks"].drop()
+
+
+def test_concurrent_writes_keep_single_entry(tmp_path):
+    collection = f"concurrent_{uuid.uuid4().hex}"
+    files = _mongo[f"{collection}.files"]
+    chunks = _mongo[f"{collection}.chunks"]
+    files.create_index([("namespace", 1), ("filename", 1)], unique=True)
+
+    manager = MongoDBGridFSNamespaceManager(
+        "legacy",
+        url=f"mongodb://localhost/test.{collection}",
+        lock_dir=str(tmp_path),
+    )
+    key = b"US1492023A 1"
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            list(executor.map(lambda value: manager.set_value(key, value), range(32)))
+
+        assert manager[key] in range(32)
+        assert files.count_documents({"namespace": "legacy"}) == 1
+        assert chunks.count_documents({}) == 1
+        assert manager.keys() == ["US1492023A 1"]
+    finally:
+        files.drop()
+        chunks.drop()
