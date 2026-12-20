@@ -27,7 +27,7 @@
 - Replaced PyMongo APIs removed in 4.x with `create_index` and `delete_many`, and corrected replica set and `slaveOk` handling.
 - Fixed authentication and URL option parsing with PyMongo 4.x.
 - Normalized Beaker's ASCII byte cache keys before passing them to GridFS with PyMongo 4.20.2.
-- Adapted cache-key handling and index migration for PyMongo 4.20.2 compatibility ([#30](https://github.com/loucash/mongodb-gridfs-beaker/issues/30)).
+- Adapted cache-key handling and index migration for PyMongo 4.20.2 compatibility ([#30](https://github.com/beaker-backends/mongodb-gridfs-beaker/issues/30)).
 - Fixed the software test suite and CI for current dependency versions.
 
 ## 0.5.4 - 2012-10-22
