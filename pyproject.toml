@@ -49,9 +49,9 @@ optional-dependencies.test = [
   "pytest-cov",
   "webtest",
 ]
-urls.Changelog = "https://github.com/loucash/mongodb-gridfs-beaker/blob/main/CHANGES.md"
-urls.Homepage = "https://github.com/loucash/mongodb-gridfs-beaker"
-urls.Issues = "https://github.com/loucash/mongodb-gridfs-beaker/issues"
+urls.Changelog = "https://github.com/beaker-backends/mongodb-gridfs-beaker/blob/main/CHANGES.md"
+urls.Homepage = "https://github.com/beaker-backends/mongodb-gridfs-beaker"
+urls.Issues = "https://github.com/beaker-backends/mongodb-gridfs-beaker/issues"
 entry-points."beaker.backends".mongodb_gridfs = "mongodb_gridfs_beaker:MongoDBGridFSNamespaceManager"
 
 [tool.setuptools]

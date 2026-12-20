@@ -1,6 +1,6 @@
 # mongodb-gridfs-beaker
 
-[![Coverage](https://codecov.io/gh/loucash/mongodb-gridfs-beaker/graph/badge.svg)](https://codecov.io/gh/loucash/mongodb-gridfs-beaker)
+[![Coverage](https://codecov.io/gh/beaker-backends/mongodb-gridfs-beaker/graph/badge.svg)](https://codecov.io/gh/beaker-backends/mongodb-gridfs-beaker)
 
 [MongoDB] [GridFS] backend for [Beaker]'s caching / session system.
 
@@ -40,8 +40,8 @@ beaker.session.url = mongodb://localhost:27017/beaker.sessions
 Acquire sources, install Python virtual environment, and run software tests.
 
 ```shell
-git clone https://github.com/loucash/mongodb_gridfs_beaker
-cd mongodb_gridfs_beaker
+git clone https://github.com/beaker-backends/mongodb-gridfs-beaker
+cd mongodb-gridfs-beaker
 uv pip install --editable='.[develop,test]'
 uv run poe check
 ```
