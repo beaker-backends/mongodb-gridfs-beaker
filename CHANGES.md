@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-20
+
 ### Added
 
 - Python 3 syntax and interface compatibility.
