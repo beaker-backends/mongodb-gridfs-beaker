@@ -40,7 +40,7 @@ optional-dependencies.develop = [
   "poethepoet<1",
   "pyproject-fmt<3",
   "ruff==0.17.*",
-  "ty==1.2.*",
+  "ty==1.5.*",
   "validate-pyproject<1",
 ]
 optional-dependencies.test = [
